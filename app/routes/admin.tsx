@@ -1,3 +1,4 @@
+import { ResizableTable } from "~/components/ui/resizable-table";
 import type { LoaderFunctionArgs, ActionFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData, Form, useActionData } from "react-router";
 import React, { useState, useEffect } from "react";
@@ -8,6 +9,8 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { AdminLayout } from "~/components/AdminLayout";
+import { DeleteUserModal } from "~/components/DeleteUserModal";
+import { deleteUserIfAllowed } from "~/lib/user-associations.server";
 import { redirect } from "react-router";
 import bcryptjs from "bcryptjs";
 
@@ -50,6 +53,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
     return redirect("/login");
   }
 }
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 6;
 
 export async function action({ request }: ActionFunctionArgs) {
   try {
@@ -104,30 +110,47 @@ export async function action({ request }: ActionFunctionArgs) {
       return { success: "User created successfully" };
     }
 
-    if (action === "changePassword") {
-      const newPassword = formData.get("newPassword") as string;
-      const confirmPassword = formData.get("confirmPassword") as string;
+    if (action === "updateUser") {
+      const name = ((formData.get("name") as string) || "").trim();
+      const email = ((formData.get("email") as string) || "").trim();
+      const newPassword = (formData.get("newPassword") as string) || "";
+      const confirmPassword = (formData.get("confirmPassword") as string) || "";
 
-      if (!newPassword || !confirmPassword) {
-        return { error: "Password fields are required" };
+      if (!userId) {
+        return { error: "User is required" };
+      }
+      if (!name || !email) {
+        return { error: "Name and email are required" };
+      }
+      if (!EMAIL_PATTERN.test(email)) {
+        return { error: "Enter a valid email address" };
       }
 
-      if (newPassword !== confirmPassword) {
-        return { error: "Passwords do not match" };
+      const data: { name: string; email: string; passwordHash?: string } = { name, email };
+
+      if (newPassword || confirmPassword) {
+        if (newPassword !== confirmPassword) {
+          return { error: "Passwords do not match" };
+        }
+        if (newPassword.length < MIN_PASSWORD_LENGTH) {
+          return { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` };
+        }
+        data.passwordHash = await bcryptjs.hash(newPassword, 10);
       }
 
-      if (newPassword.length < 6) {
-        return { error: "Password must be at least 6 characters" };
+      const targetUser = await prisma.user.findUnique({ where: { id: userId } });
+      if (!targetUser) {
+        return { error: "User not found" };
       }
 
-      const passwordHash = await bcryptjs.hash(newPassword, 10);
+      const emailOwner = await prisma.user.findUnique({ where: { email } });
+      if (emailOwner && emailOwner.id !== userId) {
+        return { error: "Another user already has this email" };
+      }
 
-      await prisma.user.update({
-        where: { id: userId },
-        data: { passwordHash },
-      });
+      await prisma.user.update({ where: { id: userId }, data });
 
-      return { success: "Password changed successfully" };
+      return { success: `User ${name} updated successfully` };
     }
 
     if (action === "updateRole" && userId && roleId) {
@@ -169,25 +192,22 @@ export async function action({ request }: ActionFunctionArgs) {
     if (action === "deleteUser" && userId) {
       // Prevent deleting the current user
       if (user.id === userId) {
-        return { error: "Cannot delete your own user account" };
+        return { error: "Cannot delete your own user account", deleteUserId: userId };
       }
 
-      // Get user info before deletion for success message
-      const userToDelete = await prisma.user.findUnique({
-        where: { id: userId },
-        include: { role: true },
-      });
-
-      if (!userToDelete) {
-        return { error: "User not found" };
+      // Plans, assignments and bookings the user created are deleted with them
+      // (cascade), so re-check atomically in case they changed since the dialog loaded.
+      // deleteUserId scopes the error to this user's dialog.
+      try {
+        const result = await deleteUserIfAllowed(userId, formData.get("acknowledgeAssociations") === "true");
+        if ("error" in result) {
+          return { error: result.error, deleteUserId: userId };
+        }
+        return { success: `User ${result.deleted.name} (${result.deleted.email}) has been permanently deleted` };
+      } catch (error) {
+        console.error("Failed to delete user:", userId, error);
+        return { error: "Could not delete this user. Please try again.", deleteUserId: userId };
       }
-
-      // Delete the user
-      await prisma.user.delete({
-        where: { id: userId },
-      });
-
-      return { success: `User ${userToDelete.name} (${userToDelete.email}) has been permanently deleted` };
     }
 
     return { error: "Invalid action" };
@@ -203,8 +223,10 @@ export default function AdminPanel() {
   const [downloadingXlsx, setDownloadingXlsx] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [showAddUserModal, setShowAddUserModal] = useState(false);
-  const [showChangePasswordModal, setShowChangePasswordModal] = useState<string | null>(null);
+  const [editUserId, setEditUserId] = useState<string | null>(null);
+  const editingUser = editUserId ? users.find((u: any) => u.id === editUserId) : null;
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<string | null>(null);
+  const userPendingDeletion = deleteConfirmModal ? users.find((u: any) => u.id === deleteConfirmModal) : null;
   const [searchTerm, setSearchTerm] = useState("");
 
   const filteredUsers = users.filter((u: any) => 
@@ -220,8 +242,8 @@ export default function AdminPanel() {
       if (showAddUserModal) {
         setShowAddUserModal(false);
       }
-      if (showChangePasswordModal) {
-        setShowChangePasswordModal(null);
+      if (editUserId) {
+        setEditUserId(null);
       }
       if (deleteConfirmModal) {
         setDeleteConfirmModal(null);
@@ -344,7 +366,7 @@ export default function AdminPanel() {
             </div>
           </div>
           <div className="overflow-x-scroll overflow-y-auto flex-1 min-h-0 custom-scrollbar pb-2">
-              <table className="min-w-full divide-y divide-gray-200">
+              <ResizableTable resizeKey="users" className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50 sticky top-0 z-10">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider sticky left-0 z-30 bg-gray-50 shadow-[2px_0_5px_-1px_rgba(0,0,0,0.1)]">
@@ -493,15 +515,15 @@ export default function AdminPanel() {
                                   </Button>
                                 </Form>
 
-                                {/* Change Password Button */}
+                                {/* Edit User Button */}
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => setShowChangePasswordModal(userRecord.id)}
+                                  onClick={() => setEditUserId(userRecord.id)}
                                   className="ml-1"
                                 >
-                                  🔑 Change Password
+                                  ✏️ Edit
                                 </Button>
 
                                 {/* Delete User Button */}
@@ -525,7 +547,7 @@ export default function AdminPanel() {
                     ))
                   )}
                 </tbody>
-              </table>
+              </ResizableTable>
             </div>
           </div>
 
@@ -636,40 +658,61 @@ export default function AdminPanel() {
           </div>
         )}
 
-        {/* Change Password Modal */}
-        {showChangePasswordModal && (
+        {/* Edit User Modal */}
+        {editingUser && (
           <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-              <div className="bg-gradient-to-r from-blue-500 to-blue-600 px-6 py-4">
+              <div className="bg-gradient-to-r from-indigo-500 to-indigo-600 px-6 py-4">
                 <h3 className="text-lg font-bold text-white flex items-center">
-                  <span className="mr-2">🔑</span>
-                  Change Password
+                  <span className="mr-2">✏️</span>
+                  Edit User
                 </h3>
               </div>
-              <Form method="post" className="p-6 space-y-4">
-                <input type="hidden" name="action" value="changePassword" />
-                <input type="hidden" name="userId" value={showChangePasswordModal} />
-                
+              <Form method="post" className="p-6 space-y-4" key={editingUser.id}>
+                <input type="hidden" name="action" value="updateUser" />
+                <input type="hidden" name="userId" value={editingUser.id} />
+
                 <div className="space-y-2">
-                  <Label htmlFor="newPassword">New Password *</Label>
+                  <Label htmlFor="editName">Full Name *</Label>
                   <Input
-                    id="newPassword"
-                    name="newPassword"
-                    type="password"
-                    placeholder="••••••••"
+                    id="editName"
+                    name="name"
+                    type="text"
+                    defaultValue={editingUser.name}
                     required
                   />
-                  <p className="text-xs text-gray-500">Minimum 6 characters</p>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="confirmPassword">Confirm Password *</Label>
+                  <Label htmlFor="editEmail">Email Address *</Label>
                   <Input
-                    id="confirmPassword"
+                    id="editEmail"
+                    name="email"
+                    type="email"
+                    defaultValue={editingUser.email}
+                    required
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="editNewPassword">New Password</Label>
+                  <Input
+                    id="editNewPassword"
+                    name="newPassword"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Leave blank to keep current password"
+                  />
+                  <p className="text-xs text-gray-500">Minimum {MIN_PASSWORD_LENGTH} characters</p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="editConfirmPassword">Confirm New Password</Label>
+                  <Input
+                    id="editConfirmPassword"
                     name="confirmPassword"
                     type="password"
-                    placeholder="••••••••"
-                    required
+                    autoComplete="new-password"
                   />
                 </div>
 
@@ -683,16 +726,16 @@ export default function AdminPanel() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setShowChangePasswordModal(null)}
+                    onClick={() => setEditUserId(null)}
                     className="flex-1"
                   >
                     Cancel
                   </Button>
                   <Button
                     type="submit"
-                    className="flex-1 bg-blue-600 hover:bg-blue-700"
+                    className="flex-1 bg-indigo-600 hover:bg-indigo-700"
                   >
-                    Update Password
+                    Save Changes
                   </Button>
                 </div>
               </Form>
@@ -701,53 +744,17 @@ export default function AdminPanel() {
         )}
 
         {/* Delete User Confirmation Modal */}
-        {deleteConfirmModal && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-            <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
-              <div className="bg-gradient-to-r from-red-500 to-red-600 px-6 py-4">
-                <h3 className="text-lg font-bold text-white flex items-center">
-                  <span className="mr-2">⚠️</span>
-                  Delete User
-                </h3>
-              </div>
-              <div className="p-6 space-y-4">
-                <p className="text-gray-700">
-                  Are you sure you want to permanently delete this user? This action cannot be undone.
-                </p>
-                <p className="text-sm text-gray-500 bg-gray-50 px-3 py-2 rounded">
-                  User ID: {deleteConfirmModal}
-                </p>
-
-                {actionData?.error && (
-                  <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded text-sm">
-                    {actionData.error}
-                  </div>
-                )}
-
-                <div className="flex gap-3 pt-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setDeleteConfirmModal(null)}
-                    className="flex-1"
-                  >
-                    Cancel
-                  </Button>
-                  <Form method="post" className="flex-1">
-                    <input type="hidden" name="action" value="deleteUser" />
-                    <input type="hidden" name="userId" value={deleteConfirmModal} />
-                    <Button
-                      type="submit"
-                      variant="destructive"
-                      className="w-full"
-                    >
-                      Delete Permanently
-                    </Button>
-                  </Form>
-                </div>
-              </div>
-            </div>
-          </div>
+        {userPendingDeletion && (
+          <DeleteUserModal
+            key={userPendingDeletion.id}
+            user={userPendingDeletion}
+            actionError={
+              actionData && "deleteUserId" in actionData && actionData.deleteUserId === userPendingDeletion.id
+                ? actionData.error
+                : undefined
+            }
+            onClose={() => setDeleteConfirmModal(null)}
+          />
         )}
       </div>
     </AdminLayout>

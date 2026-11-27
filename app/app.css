@@ -89,3 +89,41 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
+
+/* Resizable table columns (see hooks/useResizableColumns.ts) */
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 5;
+}
+
+.col-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  right: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: #cbd5e1;
+  transition: background-color 120ms, top 120ms, bottom 120ms;
+}
+
+.col-resize-handle:hover::after,
+.col-resize-handle.col-resizing::after {
+  top: 0;
+  bottom: 0;
+  background: #3b82f6;
+}
+
+/* Fixed layout clips overflowing cell content instead of overlapping neighbours */
+table[data-col-resized="true"] th,
+table[data-col-resized="true"] td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

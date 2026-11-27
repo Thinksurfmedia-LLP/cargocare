@@ -1,3 +1,4 @@
+import { ResizableTable } from "~/components/ui/resizable-table";
 import { Form, Link, useLoaderData, useNavigation, useActionData } from "react-router";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -132,7 +133,7 @@ export function DataPointsList({ title, icon, description, basePath, items, user
           </div>
 
           <div className="overflow-x-scroll overflow-y-auto flex-1 min-h-0 custom-scrollbar pb-2">
-            <table className="min-w-full divide-y divide-gray-200">
+            <ResizableTable resizeKey="data-points" className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     {columns.map((column) => (
@@ -203,7 +204,7 @@ export function DataPointsList({ title, icon, description, basePath, items, user
                     ))
                   )}
                 </tbody>
-            </table>
+            </ResizableTable>
           </div>
         </div>
       </div>

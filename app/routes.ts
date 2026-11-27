@@ -3,11 +3,11 @@ import { type RouteConfig, index, route } from "@react-router/dev/routes";
 export default [
   index("routes/home.tsx"),
   route("login", "routes/login.tsx"),
-  route("signup", "routes/signup.tsx"),
   route("logout", "routes/logout.tsx"),
   route("dashboard", "routes/dashboard.tsx"),
   route("pending-approvals", "routes/pending-approvals.tsx"),
   route("admin", "routes/admin.tsx"),
+  route("api/admin/user-associations", "routes/api.admin.user-associations.tsx"),
   route("bulk-operations", "routes/bulk-operations.tsx"),
   route("api/bulk-operations", "routes/api.bulk-operations.tsx"),
   route("shipment-plans", "routes/shipment-plans.tsx"),

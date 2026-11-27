@@ -1,13 +1,15 @@
 import * as React from "react"
 import { cn } from "~/lib/utils"
+import { ResizableTable } from "~/components/ui/resizable-table"
 
 const Table = React.forwardRef<
   HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement> & { wrapperClassName?: string }
->(({ className, wrapperClassName, ...props }, ref) => (
+  React.HTMLAttributes<HTMLTableElement> & { wrapperClassName?: string; resizeKey?: string }
+>(({ className, wrapperClassName, resizeKey, ...props }, ref) => (
   <div className={cn("relative w-full overflow-auto custom-scrollbar", wrapperClassName)}>
-    <table
+    <ResizableTable
       ref={ref}
+      resizeKey={resizeKey}
       className={cn("w-full caption-bottom text-sm", className)}
       {...props}
     />

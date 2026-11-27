@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
-import { Form, Link, redirect, useActionData, useNavigation } from "react-router";
+import { Form, redirect, useActionData, useNavigation } from "react-router";
 import { getUser } from "~/lib/auth.server";
 import { prisma } from "~/lib/prisma.server";
 import { sessionStorage } from "~/lib/session.server";
@@ -156,13 +156,7 @@ export default function Login() {
             
             <div className="mt-6 text-center">
               <p className="text-sm text-gray-600">
-                Don't have an account?{" "}
-                <Link
-                  to="/signup"
-                  className="font-medium text-blue-600 hover:text-blue-500"
-                >
-                  Sign up
-                </Link>
+                Need an account? Contact your administrator.
               </p>
             </div>
           </CardContent>

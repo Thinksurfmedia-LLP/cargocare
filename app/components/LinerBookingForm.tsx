@@ -1,5 +1,6 @@
 "use client";
 
+import { ResizableTable } from "~/components/ui/resizable-table";
 import type React from "react";
 
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
@@ -753,7 +754,7 @@ export function LinerBookingForm({
       <div className="mt-6">
         <h4 className="text-md font-semibold text-gray-800 mb-4">{title}</h4>
         <div className="overflow-x-auto">
-          <table className="min-w-full bg-white border border-gray-200 rounded-lg">
+          <ResizableTable resizeKey={`json-${title}`} className="min-w-full bg-white border border-gray-200 rounded-lg">
             <thead className="bg-gray-50">
               <tr>
                 {orderedKeys.map((key) => (
@@ -783,7 +784,7 @@ export function LinerBookingForm({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResizableTable>
         </div>
       </div>
     );
@@ -2717,7 +2718,7 @@ export function LinerBookingForm({
                             ) : (
                               <div className="max-h-80 overflow-auto border border-gray-100 rounded-md">
                                 <div className="overflow-x-auto">
-                                  <table className="min-w-full text-sm">
+                                  <ResizableTable resizeKey="link-bookings" className="min-w-full text-sm">
                                     <thead className="bg-gray-50 sticky top-0 z-10">
                                       <tr>
                                         <th className="px-2 py-2 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap">
@@ -2855,7 +2856,7 @@ export function LinerBookingForm({
                                         );
                                       })}
                                     </tbody>
-                                  </table>
+                                  </ResizableTable>
                                 </div>
                               </div>
                             )}

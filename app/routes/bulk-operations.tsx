@@ -1,3 +1,4 @@
+import { ResizableTable } from "~/components/ui/resizable-table";
 import type { LoaderFunctionArgs, ActionFunctionArgs, MetaFunction } from "react-router";
 import { useLoaderData, useActionData, useNavigation, Form } from "react-router";
 import { requireAuth } from "~/lib/auth.server";
@@ -217,7 +218,7 @@ export default function BulkOperationsPage() {
               </p>
               <div className="bg-white border rounded p-4 font-mono text-xs overflow-x-auto">
                 <div className="text-gray-600 mb-2">Example: Shipment Plan with multiple containers</div>
-                <table className="w-full border-collapse">
+                <ResizableTable resizeKey="bulk" className="w-full border-collapse">
                   <thead>
                     <tr className="border-b">
                       <th className="text-left p-1">id</th>
@@ -250,7 +251,7 @@ export default function BulkOperationsPage() {
                       <td className="p-1">Dry</td>
                     </tr>
                   </tbody>
-                </table>
+                </ResizableTable>
               </div>
               <p className="text-green-700 mt-3 text-sm">
                 ✅ <strong>Round-trip compatible:</strong> Export → Edit in Excel → Import works seamlessly!

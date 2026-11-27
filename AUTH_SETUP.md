@@ -5,7 +5,7 @@ A modern cargo management system built with React Router v7, Prisma, and Postgre
 ## Features
 
 ✅ **User Authentication System**
-- Login/Signup pages with shadcn/ui components
+- Login page with shadcn/ui components (no public signup; admins create users)
 - Role-based access control (ADMIN, LINER_BOOKING_TEAM, SHIPMENT_PLAN_TEAM, INACTIVE)
 - Secure password hashing with bcrypt
 - Session management with Remix Auth
@@ -86,7 +86,6 @@ app/
 ├── routes/                 # Application routes
 │   ├── dashboard.tsx      # Protected dashboard
 │   ├── login.tsx          # Login page
-│   ├── signup.tsx         # Registration page
 │   ├── logout.tsx         # Logout action
 │   └── home.tsx           # Root redirect
 └── generated/prisma/       # Generated Prisma client
@@ -177,7 +176,7 @@ The application uses React Router v7 with SSR enabled. The authentication system
 ### Key Files:
 - `app/lib/auth.server.ts` - Authentication logic and helpers
 - `app/routes/login.tsx` - Login page with form handling
-- `app/routes/signup.tsx` - Registration with INACTIVE role assignment
+- Public signup removed; users are created by ADMIN via `app/routes/admin.tsx` (`createUser`)
 - `app/routes/dashboard.tsx` - Protected dashboard with role-specific content
 - `prisma/schema.prisma` - Database schema with User/Role models
 

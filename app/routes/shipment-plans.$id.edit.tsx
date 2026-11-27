@@ -17,6 +17,8 @@ import {
 import { notifyAssignmentWithdrawn } from "~/lib/plan-cancellation.server"
 import { isPlaceholderReference, replacePlaceholderInTrackingNumber } from "~/lib/reference-number"
 import { assignReferenceToPlan } from "~/lib/reference-number.server"
+import { removeAssignmentBookingDetail } from "~/lib/equipment-unmapping"
+import { requeuePlanAfterFullUnmap } from "~/lib/equipment-unmapping.server"
 import { AdminLayout } from "~/components/AdminLayout"
 import { ShipmentPlanForm } from "~/components/ShipmentPlanForm"
 import { Button } from "~/components/ui/button"
@@ -967,6 +969,110 @@ export async function action({ request, params }: ActionFunctionArgs) {
           // Check how many equipment are still available (not unmapped)
           const availableEquipmentCount = updatedEquipmentDetails.filter((eq: any) => !eq.unmapped).length
 
+          // Offer the freed liner booking number for re-linking as a new available
+          // booking, on partial and last-container unmaps alike (it reads the
+          // snapshot taken before any of the updates below)
+          const unmappedEquipment = updatedEquipmentDetails[unmappingRequest.equipmentIndex];
+          if (unmappedEquipment) {
+            // Find the original liner booking detail for this equipment to preserve all allocated details
+            let originalLinerBookingDetail = null;
+
+            if (currentPlan.linerBooking) {
+              const bookingData = currentPlan.linerBooking.data as any;
+              if (bookingData.liner_booking_details && Array.isArray(bookingData.liner_booking_details)) {
+                originalLinerBookingDetail = bookingData.liner_booking_details.find(
+                  (detail: any) => detail.liner_booking_number === unmappingRequest.linerBookingNumber
+                );
+              }
+            }
+
+            if (currentPlan.shipmentAssignment) {
+              const assignmentData = currentPlan.shipmentAssignment.data as any;
+              if (assignmentData.liner_booking_details && Array.isArray(assignmentData.liner_booking_details)) {
+                originalLinerBookingDetail = assignmentData.liner_booking_details.find(
+                  (detail: any) => detail.liner_booking_number === unmappingRequest.linerBookingNumber
+                );
+              }
+            }
+
+            const newBookingData = {
+              carrier_booking_status: "Ready for Re-linking",
+              liner_booking_details: [{
+                // Preserve all original liner booking details
+                temporary_booking_number: originalLinerBookingDetail?.temporary_booking_number || `TEMP-${unmappedEquipment.trackingNumber}`,
+                liner_booking_number: unmappingRequest.linerBookingNumber,
+                suffix_for_anticipatory_temporary_booking_number: originalLinerBookingDetail?.suffix_for_anticipatory_temporary_booking_number || "",
+                mbl_number: originalLinerBookingDetail?.mbl_number || "",
+                carrier: originalLinerBookingDetail?.carrier || "",
+                contract: originalLinerBookingDetail?.contract || "",
+                original_planned_vessel: originalLinerBookingDetail?.original_planned_vessel || "",
+                revised_vessel: originalLinerBookingDetail?.revised_vessel || "",
+                e_t_d_of_original_planned_vessel: originalLinerBookingDetail?.e_t_d_of_original_planned_vessel || "",
+                etd_of_revised_vessel: originalLinerBookingDetail?.etd_of_revised_vessel || "",
+                empty_pickup_validity_from: originalLinerBookingDetail?.empty_pickup_validity_from || "",
+                empty_pickup_validity_till: originalLinerBookingDetail?.empty_pickup_validity_till || "",
+                estimate_gate_opening_date: originalLinerBookingDetail?.estimate_gate_opening_date || "",
+                estimated_gate_cutoff_date: originalLinerBookingDetail?.estimated_gate_cutoff_date || "",
+                s_i_cut_off_date: originalLinerBookingDetail?.s_i_cut_off_date || "",
+                booking_received_from_carrier_on: originalLinerBookingDetail?.booking_received_from_carrier_on || "",
+                loading_port: originalLinerBookingDetail?.loading_port || "",
+                destination_country: originalLinerBookingDetail?.destination_country || "",
+                port_of_discharge: originalLinerBookingDetail?.port_of_discharge || "",
+                additional_remarks: originalLinerBookingDetail?.additional_remarks || "",
+                // Equipment specific details
+                equipment_type: unmappedEquipment.equipment_type,
+                equipment_quantity: originalLinerBookingDetail?.equipment_quantity || 1,
+                trackingNumber: unmappedEquipment.trackingNumber,
+                container_number: unmappedEquipment.container_number || "",
+                stuffing_point: unmappedEquipment.stuffing_point || "",
+                empty_container_pick_up_from: unmappedEquipment.empty_container_pick_up_from || "",
+                container_handover_location: unmappedEquipment.container_handover_location || "",
+                empty_container_pick_up_location: unmappedEquipment.empty_container_pick_up_location || "",
+                container_handover_at: unmappedEquipment.container_handover_at || "",
+                // Unmapping metadata
+                unmapped_from_plan: planId,
+                unmapped_reason: unmappingRequest.unmappingReason
+              }]
+            };
+
+            // Preserve original booking ownership for access control
+            let originalUserId = user.id; // Default to current user (admin/shipment planner)
+            let originalAssignBookingId = null;
+
+            // Try to preserve original ownership from the current plan's booking/assignment
+            if (currentPlan.linerBooking) {
+              originalUserId = currentPlan.linerBooking.userId;
+              originalAssignBookingId = currentPlan.linerBooking.assignBookingId;
+            } else if (currentPlan.shipmentAssignment) {
+              originalUserId = currentPlan.shipmentAssignment.userId;
+              originalAssignBookingId = currentPlan.shipmentAssignment.assignBookingId;
+            }
+
+            await prisma.linerBooking.create({
+              data: {
+                data: newBookingData,
+                userId: originalUserId, // Preserve original user
+                assignBookingId: originalAssignBookingId, // Preserve original assignment
+                shipmentPlanId: null // This makes it available for linking
+              }
+            });
+
+            console.log("[v0] Created new available liner booking with preserved ownership", {
+              userId: originalUserId,
+              assignBookingId: originalAssignBookingId,
+              linerBookingNumber: unmappingRequest.linerBookingNumber
+            });
+
+            console.log("[v0] Created new available liner booking for unmapped equipment", {
+              linerBookingNumber: unmappingRequest.linerBookingNumber,
+              equipmentType: unmappedEquipment.equipment_type,
+              planId
+            });
+          }
+
+          // Note: Original liner booking details are already handled above and kept intact
+          console.log("[v0] Individual unmapping - Liner booking details preserved in original booking");
+
           // If there are still available equipment, update the plan and mark as awaiting booking
           // (since unmapping equipment means allocation is incomplete)
           if (availableEquipmentCount > 0) {
@@ -1033,206 +1139,33 @@ export async function action({ request, params }: ActionFunctionArgs) {
               }
             }
 
-            // Create new available liner booking for the unmapped equipment
-            const unmappedEquipment = updatedEquipmentDetails[unmappingRequest.equipmentIndex];
-            if (unmappedEquipment) {
-              // Find the original liner booking detail for this equipment to preserve all allocated details
-              let originalLinerBookingDetail = null;
-
-              if (currentPlan.linerBooking) {
-                const bookingData = currentPlan.linerBooking.data as any;
-                if (bookingData.liner_booking_details && Array.isArray(bookingData.liner_booking_details)) {
-                  originalLinerBookingDetail = bookingData.liner_booking_details.find(
-                    (detail: any) => detail.liner_booking_number === unmappingRequest.linerBookingNumber
-                  );
-                }
-              }
-
-              if (currentPlan.shipmentAssignment) {
-                const assignmentData = currentPlan.shipmentAssignment.data as any;
-                if (assignmentData.liner_booking_details && Array.isArray(assignmentData.liner_booking_details)) {
-                  originalLinerBookingDetail = assignmentData.liner_booking_details.find(
-                    (detail: any) => detail.liner_booking_number === unmappingRequest.linerBookingNumber
-                  );
-                }
-              }
-
-              const newBookingData = {
-                carrier_booking_status: "Ready for Re-linking",
-                liner_booking_details: [{
-                  // Preserve all original liner booking details
-                  temporary_booking_number: originalLinerBookingDetail?.temporary_booking_number || `TEMP-${unmappedEquipment.trackingNumber}`,
-                  liner_booking_number: unmappingRequest.linerBookingNumber,
-                  suffix_for_anticipatory_temporary_booking_number: originalLinerBookingDetail?.suffix_for_anticipatory_temporary_booking_number || "",
-                  mbl_number: originalLinerBookingDetail?.mbl_number || "",
-                  carrier: originalLinerBookingDetail?.carrier || "",
-                  contract: originalLinerBookingDetail?.contract || "",
-                  original_planned_vessel: originalLinerBookingDetail?.original_planned_vessel || "",
-                  revised_vessel: originalLinerBookingDetail?.revised_vessel || "",
-                  e_t_d_of_original_planned_vessel: originalLinerBookingDetail?.e_t_d_of_original_planned_vessel || "",
-                  etd_of_revised_vessel: originalLinerBookingDetail?.etd_of_revised_vessel || "",
-                  empty_pickup_validity_from: originalLinerBookingDetail?.empty_pickup_validity_from || "",
-                  empty_pickup_validity_till: originalLinerBookingDetail?.empty_pickup_validity_till || "",
-                  estimate_gate_opening_date: originalLinerBookingDetail?.estimate_gate_opening_date || "",
-                  estimated_gate_cutoff_date: originalLinerBookingDetail?.estimated_gate_cutoff_date || "",
-                  s_i_cut_off_date: originalLinerBookingDetail?.s_i_cut_off_date || "",
-                  booking_received_from_carrier_on: originalLinerBookingDetail?.booking_received_from_carrier_on || "",
-                  loading_port: originalLinerBookingDetail?.loading_port || "",
-                  destination_country: originalLinerBookingDetail?.destination_country || "",
-                  port_of_discharge: originalLinerBookingDetail?.port_of_discharge || "",
-                  additional_remarks: originalLinerBookingDetail?.additional_remarks || "",
-                  // Equipment specific details
-                  equipment_type: unmappedEquipment.equipment_type,
-                  equipment_quantity: originalLinerBookingDetail?.equipment_quantity || 1,
-                  trackingNumber: unmappedEquipment.trackingNumber,
-                  container_number: unmappedEquipment.container_number || "",
-                  stuffing_point: unmappedEquipment.stuffing_point || "",
-                  empty_container_pick_up_from: unmappedEquipment.empty_container_pick_up_from || "",
-                  container_handover_location: unmappedEquipment.container_handover_location || "",
-                  empty_container_pick_up_location: unmappedEquipment.empty_container_pick_up_location || "",
-                  container_handover_at: unmappedEquipment.container_handover_at || "",
-                  // Unmapping metadata
-                  unmapped_from_plan: planId,
-                  unmapped_reason: unmappingRequest.unmappingReason
-                }]
-              };
-
-              // Preserve original booking ownership for access control
-              let originalUserId = user.id; // Default to current user (admin/shipment planner)
-              let originalAssignBookingId = null;
-
-              // Try to preserve original ownership from the current plan's booking/assignment
-              if (currentPlan.linerBooking) {
-                originalUserId = currentPlan.linerBooking.userId;
-                originalAssignBookingId = currentPlan.linerBooking.assignBookingId;
-              } else if (currentPlan.shipmentAssignment) {
-                originalUserId = currentPlan.shipmentAssignment.userId;
-                originalAssignBookingId = currentPlan.shipmentAssignment.assignBookingId;
-              }
-
-              await prisma.linerBooking.create({
-                data: {
-                  data: newBookingData,
-                  userId: originalUserId, // Preserve original user
-                  assignBookingId: originalAssignBookingId, // Preserve original assignment
-                  shipmentPlanId: null // This makes it available for linking
-                }
-              });
-
-              console.log("[v0] Created new available liner booking with preserved ownership", {
-                userId: originalUserId,
-                assignBookingId: originalAssignBookingId,
-                linerBookingNumber: unmappingRequest.linerBookingNumber
-              });
-
-              console.log("[v0] Created new available liner booking for unmapped equipment", {
-                linerBookingNumber: unmappingRequest.linerBookingNumber,
-                equipmentType: unmappedEquipment.equipment_type,
-                planId
-              });
-            }
-
-            // Note: Original liner booking details are already handled above and kept intact
-            console.log("[v0] Individual unmapping - Liner booking details preserved in original booking");
-
-            // Also handle shipment assignment if present
+            // Also drop the unmapped container's booking detail from the assignment.
+            // Containers remain on the plan, so the assignment stays linked and, like
+            // the plan, goes back to Awaiting Booking. (This used to rewrite a copy read
+            // before the status update above, reverting it to "Partial Unmapping Requested".)
             if (currentPlan.shipmentAssignment) {
               const originalAssignmentData = currentPlan.shipmentAssignment.data as any;
-
-              // Remove the liner booking detail that matches the unmapped equipment
-              if (originalAssignmentData.liner_booking_details && Array.isArray(originalAssignmentData.liner_booking_details)) {
-                const updatedLinerBookingDetails = originalAssignmentData.liner_booking_details.filter(
-                  (detail: any, index: number) => index !== unmappingRequest.equipmentIndex
-                );
-
-                console.log("[v0] Individual unmapping - updating original assignment", {
-                  originalDetailsCount: originalAssignmentData.liner_booking_details.length,
-                  updatedDetailsCount: updatedLinerBookingDetails.length,
-                  removedLinerBookingNumber: unmappingRequest.linerBookingNumber
+              if (Array.isArray(originalAssignmentData.liner_booking_details)) {
+                await prisma.shipmentAssignment.update({
+                  where: { id: currentPlan.shipmentAssignment.id },
+                  data: {
+                    data: removeAssignmentBookingDetail(originalAssignmentData, unmappingRequest.equipmentIndex) as Prisma.InputJsonObject,
+                  },
                 });
-
-                // If no liner booking details remain, unlink the entire assignment
-                if (updatedLinerBookingDetails.length === 0) {
-                  await prisma.shipmentAssignment.update({
-                    where: { id: currentPlan.shipmentAssignment.id },
-                    data: {
-                      data: {
-                        ...originalAssignmentData,
-                        liner_booking_details: [],
-                        carrier_booking_status: "Ready for Re-linking"
-                      },
-                      shipmentPlanId: null // Unlink from shipment plan
-                    }
-                  });
-                  console.log("[v0] Original assignment fully unlinked (no details remain)");
-                } else {
-                  // Update the assignment with remaining details
-                  await prisma.shipmentAssignment.update({
-                    where: { id: currentPlan.shipmentAssignment.id },
-                    data: {
-                      data: {
-                        ...originalAssignmentData,
-                        liner_booking_details: updatedLinerBookingDetails
-                      }
-                    }
-                  });
-                  console.log("[v0] Original assignment updated with remaining details");
-                }
               }
             }
           } else {
-            // If no available equipment left, mark shipment as awaiting booking
-            // and sever the actual FK links (linerBookingId / shipmentAssignmentId
-            // live on ShipmentPlan — the `shipmentPlanId` field on the child
-            // records is a separate, non-relational field and nulling it alone
-            // does NOT unlink the plan; without this the loader's `include`
-            // keeps resolving the stale linerBooking/shipmentAssignment and its
-            // old liner_booking_details, so "View Liner Booking Details" kept
-            // showing even while Awaiting Booking).
-            await prisma.shipmentPlan.update({
-              where: { id: planId },
-              data: {
-                data: {
-                  ...planData,
-                  equipment_details: updatedEquipmentDetails, // Keep the equipment with unmapped flags
-                  booking_status: "Awaiting Booking"
-                },
-                linkedStatus: 0,
-                linerBookingId: null,
-                shipmentAssignmentId: null
-              }
+            // Last container unmapped: put the plan back in Shipment Assignments for
+            // rebooking. It keeps its assignment (reset like whole-plan unmapping);
+            // cutting that link is what left MUM20260905 stuck.
+            await requeuePlanAfterFullUnmap({
+              planId,
+              planData,
+              equipmentDetails: updatedEquipmentDetails,
+              linerBooking: currentPlan.linerBooking,
+              shipmentAssignment: currentPlan.shipmentAssignment,
+              actingUserId: user.id,
             })
-
-            // Update related booking status
-            if (currentPlan.linerBooking) {
-              const bookingData = currentPlan.linerBooking.data as any
-              await prisma.linerBooking.update({
-                where: { id: currentPlan.linerBooking.id },
-                data: {
-                  data: {
-                    ...bookingData,
-                    carrier_booking_status: "Awaiting Booking",
-                    liner_booking_details: []
-                  },
-                  shipmentPlanId: null
-                }
-              })
-            }
-
-            if (currentPlan.shipmentAssignment) {
-              const assignmentData = currentPlan.shipmentAssignment.data as any
-              await prisma.shipmentAssignment.update({
-                where: { id: currentPlan.shipmentAssignment.id },
-                data: {
-                  data: {
-                    ...assignmentData,
-                    carrier_booking_status: "Awaiting Booking",
-                    liner_booking_details: []
-                  },
-                  shipmentPlanId: null
-                }
-              })
-            }
           }
         }
       }
