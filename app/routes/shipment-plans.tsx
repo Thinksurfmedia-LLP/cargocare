@@ -41,6 +41,7 @@ import { Badge } from "~/components/ui/badge";
 import { AdminLayout } from "~/components/AdminLayout";
 import { ColumnSelectorModal } from "~/components/ui/column-selector-modal";
 import { useColumnPreferences } from "~/hooks/useColumnPreferences";
+import { canApprovePlans, planVisibilityConditions } from "~/lib/plan-visibility";
 import { useToast } from "~/components/ui/toast";
 import { useState, useEffect } from "react";
 
@@ -166,32 +167,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
     let whereCondition: any = {};
 
-    // Role-based access control
-    console.log("User data:", user.id, "Role:", user.role.name, "Branch:", user.businessBranch?.name);
-    if (user?.role.name !== "ADMIN" && user?.role.name !== "MD") {
-      // For SHIPMENT_PLAN_TEAM, filter by both userId and business branch
-      if (user.role.name === "SHIPMENT_PLAN_TEAM") {
-        const conditions: any[] = [
-          { userId: user.id } // User can see their own shipment plans
-        ];
-
-        // If user has a business branch, also filter by business branch
-        if (user.businessBranch?.name) {
-          conditions.push({
-            data: {
-              path: ["bussiness_branch"],
-              equals: user.businessBranch.name,
-            },
-          });
-        }
-
-        // User can see shipment plans they created OR shipment plans from their business branch
-        whereCondition.OR = conditions;
-        console.log("SHIPMENT_PLAN_TEAM branch filtering applied:", JSON.stringify(whereCondition, null, 2));
-      } else {
-        // For other roles, use the existing logic
-        whereCondition.userId = user.id;
-      }
+    // Role-based access control: ADMIN and MD see every plan; everyone else only
+    // plans they created or where they are the sales person (not the whole branch)
+    const visibilityConditions = planVisibilityConditions(user);
+    if (visibilityConditions) {
+      whereCondition.OR = visibilityConditions;
     }
 
     // Search functionality
@@ -536,7 +516,8 @@ export async function action({ request }: ActionFunctionArgs) {
         return { error: "Shipment plan not found" };
       }
 
-      if (user.role.name !== "ADMIN" && existingPlan.userId !== user.id) {
+      // Approval is for MD and ADMIN only, never the plan's own creator
+      if (!canApprovePlans(user)) {
         return {
           error: "You don't have permission to approve this shipment plan",
         };

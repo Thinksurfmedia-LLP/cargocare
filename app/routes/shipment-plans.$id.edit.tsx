@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client"
 import { readBuyingPrice, readSellingPrice, recordPriceChanges } from "~/lib/price-fields"
 import { LINER_BROKER_REQUIRED_ERROR, findPreviousAssigneeId } from "~/lib/liner-broker.server"
 import { resolveEditPlanBranch } from "~/lib/business-branch-rules"
+import { canApprovePlans, canEditPlan, canViewPlan } from "~/lib/plan-visibility"
 import {
   CANCEL_PERMISSION_ERROR,
   canCancelPlan,
@@ -91,13 +92,9 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 
     // Check permissions
     if (user.role.name !== "ADMIN" && user.role.name !== "MD") {
-      // For SHIPMENT_PLAN_TEAM, check if user created the plan OR if it belongs to their business branch
+      // For SHIPMENT_PLAN_TEAM, only plans they created or where they are the sales person
       if (user.role.name === "SHIPMENT_PLAN_TEAM") {
-        const isOwner = shipmentPlan.userId === user.id;
-        const isSameBranch = user.businessBranch?.name &&
-          (shipmentPlan.data as any)?.bussiness_branch === user.businessBranch.name;
-
-        if (!isOwner && !isSameBranch) {
+        if (!canViewPlan(user, shipmentPlan)) {
           return redirect("/shipment-plans");
         }
       } else {
@@ -298,7 +295,8 @@ export async function action({ request, params }: ActionFunctionArgs) {
       return { error: "Shipment plan not found" }
     }
 
-    if (user.role.name !== "ADMIN" && user.role.name !== "MD" && existingPlan.userId !== user.id) {
+    // Creator, sales person, ADMIN and MD may save; branch colleagues may not
+    if (!canEditPlan(user, existingPlan)) {
       return { error: "You don't have permission to edit this shipment plan" }
     }
     const formData = await request.formData()
@@ -1501,7 +1499,10 @@ export async function action({ request, params }: ActionFunctionArgs) {
     const empty_container_picked_up_date = formData.get("empty_container_picked_up_date") as string
     const gated_in_date = formData.get("gated_in_date") as string
     const loaded_on_board_date = formData.get("loaded_on_board_date") as string
-    const md_approval_status = formData.get("md_approval") as string
+    // The MD's approve/reject decision only counts from MD or ADMIN; from anyone
+    // else it is ignored, as if no decision was sent. md_approval_rejection is
+    // not a decision: it is how the planner resubmits a rejected plan.
+    const md_approval_status = canApprovePlans(user) ? (formData.get("md_approval") as string | null) : null
     const md_approval_rejection = (formData.get("md_approval_rejection") as string) || ""
 
     let bookingStatus
