@@ -270,6 +270,11 @@ export async function action({ request }: ActionFunctionArgs) {
               email: true,
             },
           },
+          salesPerson: {
+            select: {
+              name: true,
+            },
+          },
         },
       });
 
@@ -325,11 +330,22 @@ export async function action({ request }: ActionFunctionArgs) {
               .map(([type, count]) => `${type} (${count} unit${count !== 1 ? 's' : ''})`)
               .join(", ") || "N/A";
 
+            // Same sales person / shipper formatting as shipment-plans.new.tsx
+            const salesPersonName = shipmentPlan.salesPerson?.name || "Not Assigned";
+            const packageDetails = Array.isArray(data.package_details) ? data.package_details : [];
+            const shipperNames = packageDetails
+              .map((pkg: any) => pkg?.shipper)
+              .filter((name: unknown) => typeof name === "string" && name.trim() !== "")
+              .join(", ") || "N/A";
+
             const emailData = {
               referenceNumber: data.reference_number || "N/A",
               customer: containerMovement.customer || "N/A",
               businessBranch: data.bussiness_branch || "N/A",
               createdBy: shipmentPlan.user.name,
+              salesPerson: salesPersonName,
+              shipmentType: data.shipment_type || "N/A",
+              shipperNames,
               equipmentType: formattedEquipment,
               numberOfEquipments: equipmentDetails.length || 0,
               portOfLoading: containerMovement.loading_port || "N/A",

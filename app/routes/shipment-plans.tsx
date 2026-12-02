@@ -508,6 +508,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
 }
 
 export async function action({ request }: ActionFunctionArgs) {
+  // Declared outside try so the catch block can log which action failed
+  let action: string | null = null;
   try {
     const user = await requireAuth(request);
 
@@ -517,7 +519,7 @@ export async function action({ request }: ActionFunctionArgs) {
     }
 
     const formData = await request.formData();
-    const action = formData.get("action") as string;
+    action = formData.get("action") as string;
     // Bulk "delete selected" / "bulk edit" from the list page were removed —
     // they let anyone select an unreviewed plan straight off the list and
     // delete/edit it without ever opening it. Per-plan actions (cancel,
@@ -728,8 +730,7 @@ export async function action({ request }: ActionFunctionArgs) {
     console.error("Error details:", {
       message: error instanceof Error ? error.message : String(error),
       stack: error instanceof Error ? error.stack : undefined,
-      action: formData?.get("action"),
-      deleteChoice: formData?.get("deleteChoice")
+      action,
     });
     return { error: `An error occurred while processing your request: ${error instanceof Error ? error.message : String(error)}` };
   }
