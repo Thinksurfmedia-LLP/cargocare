@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  BRANCH_FIELDS_REQUIRED_ERROR,
   BRANCH_NOT_ALLOWED_ERROR,
   BRANCH_REQUIRED_ERROR,
   checkBranchAllowed,
+  readBranchFields,
   resolveEditPlanBranch,
   resolveNewPlanBranch,
 } from "../app/lib/business-branch-rules.ts"
@@ -37,4 +39,13 @@ test("edit of a branchless plan requires an allowed branch", () => {
   assert.deepEqual(resolveEditPlanBranch(planner, null, ""), { error: BRANCH_REQUIRED_ERROR })
   assert.deepEqual(resolveEditPlanBranch(planner, "", "Kolkata"), { error: BRANCH_NOT_ALLOWED_ERROR })
   assert.deepEqual(resolveEditPlanBranch(planner, null, "Mumbai"), { branch: "Mumbai", isNewlyAssigned: true })
+})
+
+test("readBranchFields trims name and code", () => {
+  assert.deepEqual(readBranchFields("  Tuticorin ", " TUT "), { name: "Tuticorin", code: "TUT" })
+})
+
+test("readBranchFields rejects blank or whitespace-only fields", () => {
+  assert.deepEqual(readBranchFields("   ", "TUT"), { error: BRANCH_FIELDS_REQUIRED_ERROR })
+  assert.deepEqual(readBranchFields("Tuticorin", null), { error: BRANCH_FIELDS_REQUIRED_ERROR })
 })

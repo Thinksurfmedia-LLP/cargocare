@@ -3,22 +3,9 @@ import { FormStrategy } from "remix-auth-form";
 import { sessionStorage } from "./session.server";
 import { prisma } from "./prisma.server";
 import bcrypt from "bcryptjs";
-// Remove the User, Role import - we don't need them
+import { toAuthUser, sessionUserId, type AuthUser } from "./auth-user";
 
-export type AuthUser = {
-  id: string;
-  email: string;
-  name: string;
-  role: {
-    id: string;
-    name: string;
-  };
-  businessBranch?: {
-    id: string;
-    name: string;
-    code: string;
-  } | null;
-};
+export type { AuthUser } from "./auth-user";
 
 export const authenticator = new Authenticator<AuthUser>(sessionStorage);
 
@@ -58,38 +45,38 @@ authenticator.use(
       data: { lastLoginAt: new Date() },
     });
 
-    return {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: {
-        id: user.role.id,
-        name: user.role.name,
-      },
-      businessBranch: user.businessBranch ? {
-        id: user.businessBranch.id,
-        name: user.businessBranch.name,
-        code: user.businessBranch.code,
-      } : null,
-    };
+    return toAuthUser(user)!;
   }),
   "form"
 );
 
+// The session cookie only identifies the user. Role and business branch are
+// re-read from the database on every request, so admin changes apply at once
+// and sessions created before a change are never stale.
+async function loadSessionUser(request: Request): Promise<AuthUser | null> {
+  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+  const userId = sessionUserId(session.get("user"), session.get("userId"));
+  if (!userId) return null;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { role: true, businessBranch: true },
+  });
+  return toAuthUser(user);
+}
+
 // Helper function to get user from session
 export async function requireAuth(request: Request) {
-  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
-  const user = session.get("user");
-  
+  const user = await loadSessionUser(request);
+
   if (!user) {
     throw new Response("Unauthorized", { status: 401 });
   }
-  
-  return user as AuthUser;
+
+  return user;
 }
 
 // Helper function to get user from session (returns null if not authenticated)
 export async function getUser(request: Request) {
-  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
-  return session.get("user") as AuthUser | null;
+  return loadSessionUser(request);
 }

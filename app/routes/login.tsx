@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs, MetaFunction } from "react-router";
 import { Form, redirect, useActionData, useNavigation } from "react-router";
 import { getUser } from "~/lib/auth.server";
+import { toAuthUser } from "~/lib/auth-user";
 import { prisma } from "~/lib/prisma.server";
 import { sessionStorage } from "~/lib/session.server";
 import bcrypt from "bcryptjs";
@@ -38,7 +39,7 @@ export async function action({ request }: ActionFunctionArgs) {
     // Use the authentication logic directly
     const user = await prisma.user.findUnique({
       where: { email },
-      include: { role: true },
+      include: { role: true, businessBranch: true },
     });
 
     if (!user) {
@@ -63,15 +64,8 @@ export async function action({ request }: ActionFunctionArgs) {
     // Create session and redirect
     const session = await sessionStorage.getSession(request.headers.get("Cookie"));
     session.set("userId", user.id);
-    session.set("user", {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: {
-        id: user.role.id,
-        name: user.role.name,
-      },
-    });
+    // Same shape requireAuth returns; requireAuth still re-reads it from the DB
+    session.set("user", toAuthUser(user));
 
     return redirect("/dashboard", {
       headers: {

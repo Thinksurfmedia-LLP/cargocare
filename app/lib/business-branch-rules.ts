@@ -15,6 +15,20 @@ function normalize(branch: unknown): string {
   return typeof branch === "string" ? branch.trim() : ""
 }
 
+export const BRANCH_FIELDS_REQUIRED_ERROR = "Name and code are required"
+
+// Admin create/edit of a business branch: trims name and code so stray spaces
+// can never make a branch name differ from what the plan form posts.
+export function readBranchFields(
+  postedName: unknown,
+  postedCode: unknown,
+): { name: string; code: string } | { error: string } {
+  const name = normalize(postedName)
+  const code = normalize(postedCode)
+  if (!name || !code) return { error: BRANCH_FIELDS_REQUIRED_ERROR }
+  return { name, code }
+}
+
 // SHIPMENT_PLAN_TEAM users are limited to their own branch; other roles may
 // use any branch.
 export function checkBranchAllowed(user: BranchUser, branch: string): string | null {

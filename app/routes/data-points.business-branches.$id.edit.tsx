@@ -2,6 +2,7 @@ import type { LoaderFunctionArgs, ActionFunctionArgs, MetaFunction } from "react
 import { Form, useLoaderData, useNavigation, redirect, Link } from "react-router";
 import { requireAuth } from "~/lib/auth.server";
 import { prisma } from "~/lib/prisma.server";
+import { readBranchFields } from "~/lib/business-branch-rules";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -49,16 +50,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
   }
 
   const formData = await request.formData();
-  const name = formData.get("name") as string;
-  const code = formData.get("code") as string;
-  if (!name || !code) {
-    return Response.json({ error: "Name and code are required" }, { status: 400 });
+  const fields = readBranchFields(formData.get("name"), formData.get("code"));
+  if ("error" in fields) {
+    return Response.json({ error: fields.error }, { status: 400 });
   }
 
   try {
     await prisma.businessBranch.update({
       where: { id },
-      data: { name, code },
+      data: { name: fields.name, code: fields.code },
     });
     return redirect("/data-points/business-branches");
   } catch (error: any) {
